@@ -888,7 +888,16 @@ public:
 
         printCast(expr);
         print.output() << fmt::nbsp;
-        cprint.printQualType(print, expr->getTypeAsWritten(), loc::of(expr));
+        auto written = expr->getTypeAsWritten();
+        if (!written->isReferenceType()) {
+            if (auto *dt = written->getAs<DeducedType>()) {
+                if (!dt->isDeduced() && !expr->getType()->isDependentType()) {
+                    written = cprint.getContext().getQualifiedType(
+                        expr->getType(), written.getQualifiers());
+                }
+            }
+        }
+        cprint.printQualType(print, written, loc::of(expr));
         print.output() << fmt::nbsp;
         cprint.printExpr(print, expr->getSubExpr(), names);
         print.end_ctor();
@@ -1624,6 +1633,40 @@ public:
 
     void VisitMaterializeTemporaryExpr(const MaterializeTemporaryExpr *expr) {
         if (expr->getExtendingDecl()) {
+            if (auto *hoisted = names.find_extended_temp(expr)) {
+                auto mte_ty = expr->getType();
+                if (expr->isXValue()) {
+                    guard::ctor _{print, "Ecast", false};
+                    {
+                        guard::ctor _{print, "Cnoop", false};
+                        guard::ctor _{print, "Trv_ref", false};
+                        cprint.printQualType(print, mte_ty, loc::of(expr));
+                    }
+                    print.output() << fmt::nbsp;
+                    guard::ctor _{print, "Evar", false};
+                    print.str(hoisted->name) << fmt::nbsp;
+                    cprint.printQualType(print, hoisted->var_type,
+                                         loc::of(expr));
+                } else if (mte_ty == hoisted->var_type) {
+                    guard::ctor _{print, "Evar", false};
+                    print.str(hoisted->name) << fmt::nbsp;
+                    cprint.printQualType(print, hoisted->var_type,
+                                         loc::of(expr));
+                } else {
+                    guard::ctor _{print, "Ecast", false};
+                    {
+                        guard::ctor _{print, "Cnoop", false};
+                        guard::ctor _{print, "Tref", false};
+                        cprint.printQualType(print, mte_ty, loc::of(expr));
+                    }
+                    print.output() << fmt::nbsp;
+                    guard::ctor _{print, "Evar", false};
+                    print.str(hoisted->name) << fmt::nbsp;
+                    cprint.printQualType(print, hoisted->var_type,
+                                         loc::of(expr));
+                }
+                return;
+            }
             // BRiCk does not currently support scope-extruded temporaries
             return unsupported_expr(expr, "scope-extruded temporary");
         }

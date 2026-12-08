@@ -99,6 +99,7 @@ private:
     const bool comment_{false};
     const bool typedefs_;
     bool canonical_vector_align_{false};
+    unsigned mte_counter_{0};
     clang::CurrentSourceLocExprScope sourceLocExprScope_;
 
     ClangPrinter(const ClangPrinter &from, const clang::Decl *decl)
@@ -337,7 +338,12 @@ public:
     fmt::Formatter &printStmt(CoqPrinter &, const clang::Stmt *s);
 
     // true if printed
-    bool printLocalDecl(CoqPrinter &, const clang::Decl *d);
+    bool printLocalDecl(CoqPrinter &, const clang::Decl *d,
+                        bool allow_hoist = false);
+
+    std::string nextMteName() {
+        return ".mte_" + std::to_string(mte_counter_++);
+    }
 
     // Declarations
 

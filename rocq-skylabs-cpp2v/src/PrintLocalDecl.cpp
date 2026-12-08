@@ -9,19 +9,78 @@
 #include "Formatter.hpp"
 #include "Logging.hpp"
 #include "OpaqueNames.hpp"
+#include "clang/AST/ExprCXX.h"
 #include "clang/Frontend/CompilerInstance.h"
 
 using namespace clang;
 
 class PrintLocalDecl : public ConstDeclVisitorArgs<PrintLocalDecl, bool> {
 public:
-    PrintLocalDecl(CoqPrinter &print, ClangPrinter &cprint, OpaqueNames &names)
-        : print(print), cprint(cprint), names(names) {}
+    PrintLocalDecl(CoqPrinter &print, ClangPrinter &cprint, OpaqueNames &names,
+                   bool allow_hoist)
+        : print(print), cprint(cprint), names(names), allow_hoist(allow_hoist) {
+    }
 
 private:
     CoqPrinter &print;
     ClangPrinter &cprint;
     OpaqueNames &names;
+    bool allow_hoist;
+
+    static void collectExtendedTemporaries(
+        const Expr *expr, const ValueDecl *owner,
+        llvm::SmallVectorImpl<const MaterializeTemporaryExpr *> &out) {
+        if (!expr)
+            return;
+        if (auto *ewc = dyn_cast<ExprWithCleanups>(expr)) {
+            collectExtendedTemporaries(ewc->getSubExpr(), owner, out);
+        } else if (auto *mte = dyn_cast<MaterializeTemporaryExpr>(expr)) {
+            if (mte->getExtendingDecl() == owner) {
+                collectExtendedTemporaries(mte->getSubExpr(), owner, out);
+                out.push_back(mte);
+            }
+        } else if (auto *bte = dyn_cast<CXXBindTemporaryExpr>(expr)) {
+            collectExtendedTemporaries(bte->getSubExpr(), owner, out);
+        } else if (auto *pe = dyn_cast<ParenExpr>(expr)) {
+            collectExtendedTemporaries(pe->getSubExpr(), owner, out);
+        } else if (auto *ce = dyn_cast<CastExpr>(expr)) {
+            collectExtendedTemporaries(ce->getSubExpr(), owner, out);
+        } else if (auto *sil = dyn_cast<CXXStdInitializerListExpr>(expr)) {
+            collectExtendedTemporaries(sil->getSubExpr(), owner, out);
+        } else if (auto *ile = dyn_cast<InitListExpr>(expr)) {
+            if (ile->getNumInits() == 1) {
+                collectExtendedTemporaries(ile->getInit(0), owner, out);
+            }
+        } else if (auto *me = dyn_cast<MemberExpr>(expr)) {
+            collectExtendedTemporaries(me->getBase(), owner, out);
+        } else if (auto *ase = dyn_cast<ArraySubscriptExpr>(expr)) {
+            collectExtendedTemporaries(ase->getBase(), owner, out);
+        }
+    }
+
+    void hoistExtendedTemporaries(const VarDecl *decl) {
+        if (!allow_hoist || decl->hasExternalStorage() || decl->isStaticLocal())
+            return;
+        const Expr *init = decl->getInit();
+        if (!init)
+            return;
+        llvm::SmallVector<const MaterializeTemporaryExpr *, 4> hoisted;
+        collectExtendedTemporaries(init, decl, hoisted);
+        for (const MaterializeTemporaryExpr *mte : hoisted) {
+            std::string name = cprint.nextMteName();
+            auto var_ty = mte->getSubExpr()->getType();
+            print.ctor("Dvar");
+            print.str(name) << fmt::nbsp;
+            cprint.printQualType(print, var_ty, loc::of(mte));
+            print.output() << fmt::nbsp;
+            print.some();
+            cprint.printExpr(print, mte->getSubExpr(), names);
+            print.end_ctor();
+            print.end_ctor();
+            print.cons();
+            names.add_extended_temp(mte, std::move(name), var_ty);
+        }
+    }
 
     CXXDestructorDecl *get_dtor(QualType qt) {
         if (auto rd = qt->getAsCXXRecordDecl()) {
@@ -66,6 +125,7 @@ public:
             cprint.printName(print, *decl);
             print.output() << fmt::nbsp;
         } else {
+            hoistExtendedTemporaries(decl);
             print.ctor("Dvar");
             print.str(decl->getNameAsString()) << fmt::nbsp;
         }
@@ -105,6 +165,7 @@ public:
     }
 
     bool VisitDecompositionDecl(const DecompositionDecl *decl) {
+        hoistExtendedTemporaries(decl);
         print.ctor("Ddecompose");
 
         cprint.printExpr(print, decl->getInit(), names);
@@ -143,9 +204,10 @@ public:
     }
 };
 
-bool ClangPrinter::printLocalDecl(CoqPrinter &print, const clang::Decl *decl) {
+bool ClangPrinter::printLocalDecl(CoqPrinter &print, const clang::Decl *decl,
+                                  bool allow_hoist) {
     if (trace(Trace::Local))
         trace("printLocalDecl", loc::of(decl));
     OpaqueNames names;
-    return PrintLocalDecl{print, *this, names}.Visit(decl);
+    return PrintLocalDecl{print, *this, names, allow_hoist}.Visit(decl);
 }

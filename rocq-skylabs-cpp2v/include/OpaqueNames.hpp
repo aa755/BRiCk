@@ -4,18 +4,27 @@
  * License. See the LICENSE-BedRock file in the repository root for details.
  */
 #pragma once
+#include <clang/AST/Type.h>
 #include <clang/Basic/Diagnostic.h>
 #include <llvm/ADT/SmallVector.h>
+#include <string>
 
 namespace clang {
+class MaterializeTemporaryExpr;
 class ValueDecl;
 class OpaqueValueExpr;
 } // namespace clang
 
 struct OpaqueNames {
+    struct ExtendedTemp {
+        const clang::MaterializeTemporaryExpr *expr;
+        std::string name;
+        clang::QualType var_type;
+    };
     OpaqueNames() {}
     llvm::SmallVector<const clang::OpaqueValueExpr *, 3> indexes;
     llvm::SmallVector<const clang::ValueDecl *, 3> anonymous;
+    llvm::SmallVector<ExtendedTemp, 2> extended_temps;
     int _index_count{-1};
     int fresh(const clang::OpaqueValueExpr *e) {
         int index = indexes.size();
@@ -58,4 +67,17 @@ struct OpaqueNames {
     int index_count() const { return _index_count; }
     void inc_index_count() { _index_count++; }
     void dec_index_count() { _index_count--; }
+
+    void add_extended_temp(const clang::MaterializeTemporaryExpr *e,
+                           std::string name, clang::QualType var_type) {
+        extended_temps.push_back(ExtendedTemp{e, std::move(name), var_type});
+    }
+    const ExtendedTemp *
+    find_extended_temp(const clang::MaterializeTemporaryExpr *e) const {
+        for (const auto &entry : extended_temps) {
+            if (entry.expr == e)
+                return &entry;
+        }
+        return nullptr;
+    }
 };

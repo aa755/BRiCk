@@ -51,7 +51,7 @@ public:
         print.ctor("Sdecl");
         print.begin_list();
         for (auto d : stmt->decls()) {
-            if (cprint.printLocalDecl(print, d))
+            if (cprint.printLocalDecl(print, d, /*allow_hoist=*/true))
                 print.cons();
         }
         print.end_list();
@@ -147,7 +147,7 @@ public:
     }
 
     void VisitIfStmt(const IfStmt *stmt, CoqPrinter &print,
-                     ClangPrinter &cprint, ASTContext &) {
+                     ClangPrinter &cprint, ASTContext &ctxt) {
         if (stmt->isConsteval()) {
             print.ctor("Sif_consteval");
         } else {
@@ -160,7 +160,17 @@ public:
                 cprint.printLocalDecl(print, v);
             });
             print.space();
-            cprint.printExpr(print, stmt->getCond());
+            bool const_cond = false;
+            if (stmt->isConstexpr() && stmt->getCond() &&
+                !stmt->getCond()->isValueDependent() &&
+                !stmt->getCond()->isTypeDependent() &&
+                stmt->getCond()->EvaluateAsBooleanCondition(const_cond, ctxt)) {
+                print.ctor("Ebool", false);
+                print.boolean(const_cond);
+                print.end_ctor();
+            } else {
+                cprint.printExpr(print, stmt->getCond());
+            }
             print.space();
         }
         cprint.printStmt(print, stmt->getThen());
