@@ -224,6 +224,79 @@ Section comparable.
     intros -> Hres. eapply (ptr_comparable_off_off o1 o_id base) => //.
     by rewrite offset_ptr_id.
   Qed.
+
+  (** Comparing pointers to the same member of two elements of an array:
+      [&p[i].f == &p[j].f] iff [i = j]. *)
+  Lemma array_field_ptr_comparable_eq (p : ptr) (ty : type) (f : field)
+      (i j : Z) (sz : N) (z : Z) :
+    size_of σ ty = Some sz -> (0 < sz)%N ->
+    eval_offset σ (o_field σ f) = Some z ->
+    valid_ptr (p .[ ty ! i ]) ∗ valid_ptr (p .[ ty ! j ]) ∗
+    valid_ptr (p .[ ty ! i ] ,, o_field σ f) ∗
+    valid_ptr (p .[ ty ! j ] ,, o_field σ f)
+    ⊢ ptr_comparable (p .[ ty ! i ] ,, o_field σ f)
+        (p .[ ty ! j ] ,, o_field σ f)
+        (bool_decide
+           (p .[ ty ! i ] ,, o_field σ f = p .[ ty ! j ] ,, o_field σ f)).
+  Proof.
+    intros Hsz Hpos Hz.
+    set (p1 := p .[ ty ! i ] ,, o_field σ f).
+    set (p2 := p .[ ty ! j ] ,, o_field σ f).
+    iIntros "(#Vi & #Vj & #V1 & #V2)".
+    iAssert ⌜is_Some (ptr_vaddr p1) -> is_Some (ptr_vaddr p2) ->
+             bool_decide (p1 = p2) = same_address_bool p1 p2⌝%I as %Hres.
+    { destruct (ptr_vaddr p1) as [va1|] eqn:H1;
+        last (iPureIntro; by intros [? ?]).
+      destruct (ptr_vaddr p2) as [va2|] eqn:H2;
+        last (iPureIntro; by intros _ [? ?]).
+      iDestruct (offset_inv_pinned_ptr_pure _ z va1 _ Hz H1 with "Vi")
+        as %[_ Ha1].
+      iDestruct (offset_inv_pinned_ptr_pure _ z va2 _ Hz H2 with "Vj")
+        as %[_ Ha2].
+      iPureIntro. intros _ _. rewrite (same_address_bool_eq H1 H2).
+      apply bool_decide_ext. split.
+      - intros Heq. rewrite Heq in H1. congruence.
+      - intros ->. have Hij : i = j.
+        { apply (same_address_o_sub_eq p ty i j sz); [done|lia|].
+          eapply same_address_intro; [exact Ha1|exact Ha2]. }
+        by rewrite /p1 /p2 Hij. }
+    iApply (ptr_comparable_equiv _ _ _ (same_address_bool p1 p2));
+      first exact Hres.
+    have Hp1 : p1 = p ,, (.[ ty ! i ] ,, o_field σ f) by rewrite offset_ptr_dot.
+    have Hp2 : p2 = p ,, (.[ ty ! j ] ,, o_field σ f) by rewrite offset_ptr_dot.
+    iApply (ptr_comparable_off_off _ _ p p1 p2 _ Hp1 Hp2 eq_refl).
+    iFrame "V1 V2".
+  Qed.
+
+  (** Two valid pointers at distinct byte offsets from a common valid base
+      are comparable and unequal. *)
+  Lemma offsets_ptr_comparable_neq (base : ptr) (o1 o2 : offset) (z1 z2 : Z) :
+    eval_offset σ o1 = Some z1 -> eval_offset σ o2 = Some z2 -> z1 <> z2 ->
+    valid_ptr base ∗ valid_ptr (base ,, o1) ∗ valid_ptr (base ,, o2)
+    ⊢ ptr_comparable (base ,, o1) (base ,, o2)
+        (bool_decide (base ,, o1 = base ,, o2)).
+  Proof.
+    intros H1 H2 Hne.
+    set (p1 := base ,, o1). set (p2 := base ,, o2).
+    iIntros "(#Vb & #V1 & #V2)".
+    iAssert ⌜is_Some (ptr_vaddr p1) -> is_Some (ptr_vaddr p2) ->
+             bool_decide (p1 = p2) = same_address_bool p1 p2⌝%I as %Hres.
+    { destruct (ptr_vaddr p1) as [va1|] eqn:Hv1;
+        last (iPureIntro; by intros [? ?]).
+      destruct (ptr_vaddr p2) as [va2|] eqn:Hv2;
+        last (iPureIntro; by intros _ [? ?]).
+      iDestruct (offset_2_pinned_ptr_pure o1 o2 z1 z2 va1 base H1 H2 Hv1
+        with "Vb V1 V2") as %[Hle Hv2'].
+      iPureIntro. intros _ _. rewrite (same_address_bool_eq Hv1 Hv2).
+      fold p2 in Hv2'. rewrite Hv2 in Hv2'. injection Hv2' as ->.
+      rewrite !bool_decide_eq_false_2 //.
+      - lia.
+      - intros Heq. rewrite Heq Hv2 in Hv1. injection Hv1 as Hv1. lia. }
+    iApply (ptr_comparable_equiv _ _ _ (same_address_bool p1 p2));
+      first exact Hres.
+    iApply (ptr_comparable_off_off _ _ base p1 p2 _ eq_refl eq_refl eq_refl).
+    iFrame "V1 V2".
+  Qed.
 End comparable.
 
 (** ** Alignment is preserved by pointer arithmetic
