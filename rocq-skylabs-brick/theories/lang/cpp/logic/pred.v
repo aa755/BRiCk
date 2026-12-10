@@ -941,6 +941,20 @@ Module Type VALID_PTR_AXIOMS
     Axiom type_ptr_o_sub : forall p (m n : N) ty,
       (m < n)%N ->
       type_ptr (Tarray ty n) p ⊢ type_ptr ty (p ,, _sub ty m).
+
+    (** Lane element typing for a suitably aligned GNU vector: an element
+        within bounds inherits [type_ptr] at the lane's type when the vector
+        alignment is a multiple of the lane's alignment. *)
+    Axiom type_ptr_vector_elem : forall p (m n al val_al eal : N) ty,
+      (m < n)%N ->
+      @align_of σ (Tvector ty n al) = Some val_al ->
+      @align_of σ ty = Some eal ->
+      (eal | val_al)%N ->
+      type_ptr (Tvector ty n al) p ⊢ type_ptr ty (p ,, _sub ty m).
+
+    (** Past-the-end element pointer validity for a vector. *)
+    Axiom type_ptr_vector_elem_end : forall p (n al : N) ty,
+      type_ptr (Tvector ty n al) p ⊢ valid_ptr (p ,, _sub ty n).
   End with_cpp.
 End VALID_PTR_AXIOMS.
 

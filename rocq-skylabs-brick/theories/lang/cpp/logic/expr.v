@@ -437,6 +437,19 @@ Module Type Expr.
          reference_to t addr ** Q addr free)
       |-- wp_lval (Esubscript e i t) Q.
 
+    (** [v[i]] on a GNU vector lvalue [v] produces an lvalue denoting the
+        [i]th lane when [0 <= i < n] and the resulting lane address is
+        validly typed ([reference_to], which requires alignment compatibility
+        and strict validity). *)
+    Axiom wp_lval_subscript_vector : forall e i cv ety n al t Q,
+      decompose_type (type_of e) = (cv, Tvector ety n al) ->
+      t = tqualified cv ety ->
+      (let ooe := evaluation_order.order_of (language_version tu) OOSubscript in
+       let* '(base, idx), free := eval2 ooe (wp_lval e) (wp_int i) in
+       let addr := base .[ erase_qualifiers ety ! idx ] in
+       [| (0 <= idx < Z.of_N n)%Z |] ** reference_to t addr ** Q addr free)
+      |-- wp_lval (Esubscript e i t) Q.
+
     (* [Esubscript e i _] when one operand is an array xvalue
      *)
     Axiom wp_xval_subscript : forall e side i t Q,
@@ -1672,6 +1685,14 @@ Module Type Expr.
           Q v FreeTemps.id
       |-- wp_operand (Eimplicit_init ty) Q.
 
+    (** Implicit value-initialization of a vector type produces the all-zero
+        vector value. *)
+    Axiom wp_operand_implicit_init_vector : forall ety n al sz Q,
+          size_of (Tvector ety n al) = Some sz ->
+          (0 < sz)%N ->
+          Q (Vvec (replicate (N.to_nat sz) 0%N)) FreeTemps.id
+      |-- wp_operand (Eimplicit_init (Tvector ety n al)) Q.
+
     Definition marg_types (t : functype) : option (list type * function_arity) :=
       match t with
       | Tfunction {| ft_cc:=cc ; ft_arity:=ar ; ft_params := _ :: args |} =>
@@ -1892,6 +1913,14 @@ Module Type Expr.
           | Some v => Q v FreeTemps.id
           end
       |-- wp_operand (Einitlist nil None t) Q.
+
+    (** Empty brace initialization [V{}] of a vector type produces the all-zero
+        vector value. *)
+    Axiom wp_operand_initlist_vector : forall ety n al sz Q,
+          size_of (Tvector ety n al) = Some sz ->
+          (0 < sz)%N ->
+          Q (Vvec (replicate (N.to_nat sz) 0%N)) FreeTemps.id
+      |-- wp_operand (Einitlist nil None (Tvector ety n al)) Q.
 
     Axiom wp_operand_initlist_prim : forall t e Q,
           (if prim_initializable t
