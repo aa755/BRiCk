@@ -418,7 +418,7 @@ Section with_monad.
   with cast (c : Cast) : M :=
     match c with
     | Cdependent t | Cbitcast t | Cnoop t | Cint2ptr t | Cptr2int t
-    | Cintegral t
+    | Cintegral t | Cvector_splat t
     | Cnull2ptr t | Cnull2memberptr t
     | Cbuiltin2fun t | Cctor t => type t
     | Clvaluebitcast t => FAIL "lvalue bitcast" <+> type t

@@ -369,6 +369,7 @@ Module MTraverse.
       | Cfloat2int t => Cfloat2int <$> traverseT t
       | Cint2float t => Cint2float <$> traverseT t
       | Cfloat t => Cfloat <$> traverseT t
+      | Cvector_splat t => Cvector_splat <$> traverseT t
       | Cnull2ptr t => Cnull2ptr <$> traverseT t
       | Cnull2memberptr t => Cnull2memberptr <$> traverseT t
       | Cbuiltin2fun t => Cbuiltin2fun <$> traverseT t
