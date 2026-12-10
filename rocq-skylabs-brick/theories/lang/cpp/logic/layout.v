@@ -20,6 +20,17 @@ Require Export skylabs.lang.cpp.logic.raw.
 
 Require Import skylabs.iris.extra.bi.linearity.
 
+(** Field types whose representation is class-free, mutable (not [const]
+    or [volatile]), and non-empty (excluding zero-length arrays). *)
+Fixpoint pod_byte_field_type (ty : type) : bool :=
+  match ty with
+  | Tnum _ _ | Tchar_ _ | Tbool | Tptr _ | Tnullptr
+  | Tmember_pointer _ _ | Tenum _ | Tfloat_ _ | Tvector _ _ _ => true
+  | Tarray t n => bool_decide (0 < n)%N && pod_byte_field_type t
+  | Tqualified QM t => pod_byte_field_type t
+  | _ => false
+  end.
+
 Section with_Σ.
   Context `{Σ : cpp_logic} {σ : genv}.
 
@@ -63,6 +74,41 @@ Section with_Σ.
     -|- type_ptrR (Tnamed cls) **
       Exists rs, rawsR q rs ** [| raw_bytes_of_struct σ cls rss rs |].
    *)
+
+  (** View a live non-empty POD struct (with no bases, no virtuals, and
+      class-free mutable fields) as its [sizeof] object-representation bytes,
+      with a one-way wand to restore struct ownership.
+
+      Why this avoids the EBO and tail-padding counterexamples (see
+      [noimport/doc/cpp/sizeof.md] and SkyLabsAI/BRiCk#310):
+      - [st.(s_layout) = POD] (emitted by [cpp2v] only when
+        [dsize = nvsize = sizeof]) guarantees that the ABI never reuses tail
+        padding, even as a base or [<<[[no_unique_address]]>>] subobject.
+      - [st.(s_fields) <> []] and [pod_byte_field_type] + positive [size_of]
+        on every field guarantee the struct is non-empty (ruling out EBO and
+        zero-length array members) and contains no class/union subobjects or
+        [const]/[volatile] fields.
+      - The rule is one-way (returning a wand rather than a bi-entailment
+        from [type_ptrR]), because [type_ptrR] is persistent and outlives the
+        struct. *)
+  Axiom struct_pod_bytes_wand : forall cls st sz,
+    glob_def σ cls = Some (Gstruct st) ->
+    size_of σ (Tnamed cls) = Some sz ->
+    (0 < sz)%N ->
+    st.(s_layout) = POD ->
+    st.(s_bases) = [] ->
+    st.(s_virtuals) = [] ->
+    st.(s_fields) <> [] ->
+    List.Forall (fun m =>
+      pod_byte_field_type m.(mem_type) = true /\
+      exists msz, size_of σ m.(mem_type) = Some msz /\ (0 < msz)%N) st.(s_fields) ->
+    let fieldsR : Rep :=
+      ([∗ list] m ∈ st.(s_fields),
+        _field (Field cls m.(mem_name)) |-> anyR m.(mem_type) 1$m)%I in
+    let bytesR : Rep :=
+      arrayR Tuchar (fun _ : unit => anyR Tuchar 1$m) (replicate (N.to_nat sz) ()) in
+    structR cls 1$m ** fieldsR
+    |-- type_ptrR (Tnamed cls) ** bytesR ** (bytesR -* structR cls 1$m ** fieldsR).
 
   #[local] Definition implicit_destruct_ty (ty : type) :=
     anyR ty 1$m |-- |={↑pred_ns}=> tblockR ty 1$m.
