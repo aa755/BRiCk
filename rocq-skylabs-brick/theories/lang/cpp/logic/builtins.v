@@ -166,9 +166,13 @@ Section wp_builtin.
 
   (** [__builtin_cpu_supports(feature)] queries whether the runtime CPU
       supports the named feature (Clang [BuiltinsX86.def] declares it with
-      type [bool(const char * )]). The front end requires a compile-time string
-      literal naming a known feature; at runtime it reads the string without
-      modifying it and yields a platform-dependent boolean. *)
+      type [bool(const char * )]). Clang validates that the argument is a
+      compile-time string literal during compilation and lowers the builtin to
+      a runtime CPU feature-state query rather than reading the string at
+      runtime; this rule applies to frontend-accepted calls and conservatively
+      requires read-only string ownership, returning a nondeterministic
+      boolean (which does not by itself grant hardware ISA execution
+      capability). *)
   Axiom wp_cpu_supports : forall (p : ptr) (q : cQp.t) (s : literal_string.t) Q,
       p |-> string_bytesR char_type.Cchar q s **
       (Forall b : bool,

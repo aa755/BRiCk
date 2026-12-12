@@ -438,19 +438,6 @@ Module Type Expr.
          reference_to t addr ** Q addr free)
       |-- wp_lval (Esubscript e i t) Q.
 
-    (** [v[i]] on a GNU vector lvalue [v] produces an lvalue denoting the
-        [i]th lane when [0 <= i < n] and the resulting lane address is
-        validly typed ([reference_to], which requires alignment compatibility
-        and strict validity). *)
-    Axiom wp_lval_subscript_vector : forall e i cv ety n al t Q,
-      decompose_type (type_of e) = (cv, Tvector ety n al) ->
-      t = tqualified cv ety ->
-      (let ooe := evaluation_order.order_of (language_version tu) OOSubscript in
-       let* '(base, idx), free := eval2 ooe (wp_lval e) (wp_int i) in
-       let addr := base .[ erase_qualifiers ety ! idx ] in
-       [| (0 <= idx < Z.of_N n)%Z |] ** reference_to t addr ** Q addr free)
-      |-- wp_lval (Esubscript e i t) Q.
-
     (* [Esubscript e i _] when one operand is an array xvalue
      *)
     Axiom wp_xval_subscript : forall e side i t Q,
@@ -659,6 +646,35 @@ Module Type Expr.
            (la |-> tptstoR (erase_qualifiers ty) 1$m rv -* Q la free))
         |-- wp_lval (Eassign l r ty) Q.
 
+    (** Whole-vector-footprint lane write [v[i] = r] (discarded result) on a
+        naturally aligned GNU vector lvalue [v]. Requires exclusive [1$m]
+        ownership of the entire initialized vector object so concurrent lane
+        updates cannot race against whole-vector read/modify/write codegen. *)
+    Axiom wp_discard_assign_subscript_vector : forall e i r ety n al t esz sz Q,
+        valcat_of e = Lvalue ->
+        decompose_type (type_of e) = (QM, Tvector ety n al) ->
+        t = ety ->
+        size_of (erase_qualifiers ety) = Some esz ->
+        (0 < esz)%N ->
+        size_of (Tvector (erase_qualifiers ety) n al) = Some sz ->
+        al = sz ->
+        (let ooe_eq := evaluation_order.order_of (language_version tu) OOEqual in
+         let ooe_sub := evaluation_order.order_of (language_version tu) OOSubscript in
+         letI* '((base, idx), rv), free :=
+           eval2 ooe_eq (eval2 ooe_sub (wp_lval e) (wp_int i)) (wp_operand r) in
+         [| (0 <= idx < Z.of_N n)%Z |] **
+         Exists (bs new_lbs : list N),
+           let ety' := erase_qualifiers ety in
+           let off := (Z.to_nat idx * N.to_nat esz)%nat in
+           let bs' := take off bs ++ new_lbs ++ drop (off + N.to_nat esz) bs in
+           [| has_type_prop rv ety' |] **
+           [| raw_bytes_of_val resolve ety' rv (raw_int_byte <$> new_lbs) |] **
+           [| length new_lbs = N.to_nat esz |] **
+           [| List.Forall (fun b => (b < 256)%N) new_lbs |] **
+           base |-> primR (Tvector ety' n al) 1$m (Vvec bs) **
+           (base |-> primR (Tvector ety' n al) 1$m (Vvec bs') -* Q free))
+        |-- wp_discard (Eassign (Esubscript e i t) r t) Q.
+
     Axiom wp_lval_bop_assign : forall ty o oo l r Q,
             to_operator_equal o = Some oo ->
             match convert_type_op tu o (type_of l) (type_of r) with
@@ -740,6 +756,59 @@ Module Type Expr.
           (Exists q, a |-> initializedR (erase_qualifiers $ type_of e) q v ** True) //\\
           Q v free
         ) |-- wp_operand (Ecast Cl2r e) Q.
+
+    (** Whole-vector-footprint lane read [v[i]] on a naturally aligned GNU
+        vector glvalue (lvalue, [const] lvalue, xvalue, or materialized
+        prvalue). Requires fractional ownership of the entire containing
+        vector object rather than an independently addressable scalar lane. *)
+    Axiom wp_operand_cast_l2r_subscript_vector : forall e i cv ety n al t esz sz Q,
+        decompose_type (type_of e) = (cv, Tvector ety n al) ->
+        q_volatile cv = false ->
+        t = tqualified cv ety ->
+        size_of (erase_qualifiers ety) = Some esz ->
+        (0 < esz)%N ->
+        size_of (Tvector (erase_qualifiers ety) n al) = Some sz ->
+        al = sz ->
+        (let ooe := evaluation_order.order_of (language_version tu) OOSubscript in
+         letI* '(base, idx), free := eval2 ooe (wp_glval e) (wp_int i) in
+         [| (0 <= idx < Z.of_N n)%Z |] **
+         Exists (bs : list N) (v : val),
+           let ety' := erase_qualifiers ety in
+           let off := (Z.to_nat idx * N.to_nat esz)%nat in
+           let lane_bs := take (N.to_nat esz) (drop off bs) in
+           (Exists q,
+             base |-> primR (Tvector ety' n al) q (Vvec bs) **
+             [| raw_bytes_of_val resolve ety' v (raw_int_byte <$> lane_bs) |] **
+             [| has_type_prop v ety' |] ** True) //\\
+           Q v free)
+        |-- wp_operand (Ecast Cl2r (Esubscript e i t)) Q.
+
+    (** Value-producing lane write [y = (v[i] = r)] or [return (v[i] = r)] on a
+        naturally aligned GNU vector lvalue [v]. *)
+    Axiom wp_operand_cast_l2r_assign_subscript_vector : forall e i r ety n al t esz sz Q,
+        valcat_of e = Lvalue ->
+        decompose_type (type_of e) = (QM, Tvector ety n al) ->
+        t = ety ->
+        size_of (erase_qualifiers ety) = Some esz ->
+        (0 < esz)%N ->
+        size_of (Tvector (erase_qualifiers ety) n al) = Some sz ->
+        al = sz ->
+        (let ooe_eq := evaluation_order.order_of (language_version tu) OOEqual in
+         let ooe_sub := evaluation_order.order_of (language_version tu) OOSubscript in
+         letI* '((base, idx), rv), free :=
+           eval2 ooe_eq (eval2 ooe_sub (wp_lval e) (wp_int i)) (wp_operand r) in
+         [| (0 <= idx < Z.of_N n)%Z |] **
+         Exists (bs new_lbs : list N),
+           let ety' := erase_qualifiers ety in
+           let off := (Z.to_nat idx * N.to_nat esz)%nat in
+           let bs' := take off bs ++ new_lbs ++ drop (off + N.to_nat esz) bs in
+           [| has_type_prop rv ety' |] **
+           [| raw_bytes_of_val resolve ety' rv (raw_int_byte <$> new_lbs) |] **
+           [| length new_lbs = N.to_nat esz |] **
+           [| List.Forall (fun b => (b < 256)%N) new_lbs |] **
+           base |-> primR (Tvector ety' n al) 1$m (Vvec bs) **
+           (base |-> primR (Tvector ety' n al) 1$m (Vvec bs') -* Q rv free))
+        |-- wp_operand (Ecast Cl2r (Eassign (Esubscript e i t) r t)) Q.
 
     Lemma wp_operand_cast_l2r_prim e Q :
         (

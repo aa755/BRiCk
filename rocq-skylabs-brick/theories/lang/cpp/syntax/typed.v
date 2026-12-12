@@ -257,7 +257,12 @@ Module decltype.
         | Uminus | Uplus =>
           if is_arithmetic t then mret t else mfail (* TODO: check this *)
         | Unot => if is_arithmetic t then mret Tbool else mfail
-        | Ubnot => if is_arithmetic t then mret t else mfail
+        | Ubnot =>
+            if is_arithmetic t then mret t
+            else match drop_qualifiers t with
+                 | Tvector (Tnum _ _) _ _ => mret t
+                 | _ => mfail
+                 end
         | Uunsupported _ => mfail
         end.
 
@@ -362,8 +367,7 @@ Module decltype.
         | Tbool
         | Tnullptr
         | Tchar_ _
-        | Tfloat_ _
-        | Tvector _ _ _ => mret ()
+        | Tfloat_ _ => mret ()
         | _ => mfail
         end.
 

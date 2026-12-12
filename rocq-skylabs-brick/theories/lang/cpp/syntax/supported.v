@@ -104,6 +104,14 @@ Section with_monad.
       | Ubnot => FAIL "unsupported floating unary operator"
       | Uunsupported _ => OK
       end
+    else if is_vector argT || is_vector resT then
+      match op, drop_qualifiers argT, drop_qualifiers resT with
+      | Ubnot, Tvector (Tnum _ _) n1 _, Tvector (Tnum _ _) n2 _ =>
+          if bool_decide (erase_qualifiers argT = erase_qualifiers resT) && bool_decide (n1 = n2)
+          then OK else FAIL "unsupported vector unary operator"
+      | Uunsupported _, _, _ => OK
+      | _, _, _ => FAIL "unsupported vector unary operator"
+      end
     else OK.
 
   Definition check_float_binop (op : BinOp) : M :=
@@ -128,7 +136,33 @@ Section with_monad.
         | Bunsupported _ => OK
         | _ => check_float_binop op
         end
+    else if is_vector lhsT || is_vector rhsT || is_vector resT then
+      match op, drop_qualifiers lhsT, drop_qualifiers rhsT, drop_qualifiers resT with
+      | (Band | Bor | Bxor), Tvector (Tnum _ _) n1 _, Tvector (Tnum _ _) n2 _, Tvector (Tnum _ _) n3 _ =>
+          if bool_decide (erase_qualifiers lhsT = erase_qualifiers rhsT) &&
+             bool_decide (erase_qualifiers lhsT = erase_qualifiers resT) &&
+             bool_decide (n1 = n2 /\ n2 = n3)
+          then OK else FAIL "unsupported vector binary operator"
+      | (Bshl | Bshr), Tvector (Tnum _ Unsigned) n1 _, Tvector (Tnum _ _) n2 _, Tvector (Tnum _ Unsigned) n3 _ =>
+          if bool_decide (erase_qualifiers lhsT = erase_qualifiers resT) &&
+             bool_decide (n1 = n2 /\ n2 = n3)
+          then OK else FAIL "unsupported vector binary operator"
+      | Bunsupported _, _, _, _ => OK
+      | _, _, _, _ => FAIL "unsupported vector binary operator"
+      end
     else OK.
+
+  Definition check_vector_cast_expr (c : Cast) (srcT : type) : M :=
+    match c with
+    | Cvector_splat t =>
+        match drop_qualifiers t, drop_qualifiers srcT with
+        | Tvector (Tnum w1 sgn1) n _, Tnum w2 sgn2 =>
+            if bool_decide (0 < n)%N && bool_decide (w1 = w2 /\ sgn1 = sgn2)
+            then OK else FAIL "unsupported vector splat cast"
+        | _, _ => FAIL "unsupported vector splat cast"
+        end
+    | _ => OK
+    end.
 
   Definition check_float_cast_expr (c : Cast) (srcT : type) : M :=
     match c with
@@ -315,8 +349,13 @@ Section with_monad.
     | Eassign_op op e1 e2 t => expr e1 <+> expr e2 <+> type t <+> check_binop op (type_of e1) (type_of e2) t
     | Epreinc e t | Epostinc e t | Epredec e t | Epostdec e t =>
         expr e <+> type t <+>
-        if is_float_type (type_of e) || is_float_type t then FAIL "unsupported floating increment/decrement" else OK
-    | Eseqand e1 e2 | Eseqor e1 e2 | Ecomma e1 e2 => expr e1 <+> expr e2
+        (if is_float_type (type_of e) || is_float_type t then FAIL "unsupported floating increment/decrement" else OK) <+>
+        (if is_vector (type_of e) || is_vector t then FAIL "unsupported vector increment/decrement" else OK)
+    | Eseqand e1 e2 | Eseqor e1 e2 =>
+        expr e1 <+> expr e2 <+>
+        (if is_vector (type_of e1) || is_vector (type_of e2)
+         then FAIL "unsupported vector logical operator" else OK)
+    | Ecomma e1 e2 => expr e1 <+> expr e2
     | Ecall e es => expr e <+> lst expr es
     | Eoperator_call _ impl es =>
         match impl with
@@ -335,7 +374,7 @@ Section with_monad.
         REF n <+> name n <+> type t <+> lst expr es <+> type t1 <+> opt expr oe1 <+> opt expr oe2
     | Edelete _ n e t => REF n <+> name n <+> expr e <+> type t
     | Eexplicit_cast _ t e => type t <+> expr e
-    | Ecast c e => cast c <+> expr e <+> check_float_cast_expr c (type_of e)
+    | Ecast c e => cast c <+> expr e <+> check_float_cast_expr c (type_of e) <+> check_vector_cast_expr c (type_of e)
     | Emember arrow e an _ t =>
         (* With [arrow], [e] is a pointer; either way, the class must be defined. *)
         let obj := drop_qualifiers (type_of e) in
@@ -350,8 +389,12 @@ Section with_monad.
     | Eandclean e => expr e
     | Ematerialize_temp e _ => expr e
     | Ethis t => type t
-    | Eif e1 e2 e3 t => expr e1 <+> expr e2 <+> expr e3 <+> type t
-    | Eif2 _ e1 e2 e3 e4 t => expr e1 <+> expr e2 <+> expr e3 <+> expr e4 <+> type t
+    | Eif e1 e2 e3 t =>
+        expr e1 <+> expr e2 <+> expr e3 <+> type t <+>
+        (if is_vector (type_of e1) then FAIL "unsupported vector conditional" else OK)
+    | Eif2 _ e1 e2 e3 e4 t =>
+        expr e1 <+> expr e2 <+> expr e3 <+> expr e4 <+> type t <+>
+        (if is_vector (type_of e2) then FAIL "unsupported vector conditional" else OK)
     | Elambda nm es => name nm <+> lst expr es
     | Econstructor nm es t => REF nm <+> name nm <+> lst expr es <+> type t
     | Einherited_constructor nm _ t => REF nm <+> name nm <+> type t

@@ -58,10 +58,15 @@ Axiom decode_uint_anyR : ∀ `{Σ : cpp_logic, σ : genv} q sz,
   anyR (Tarray Tuchar (int_rank.bytesN sz)) q ** type_ptrR (Tnum sz Unsigned).
 (* ^^ should be proven *)
 
-Axiom decode_vector_anyR : ∀ `{Σ : cpp_logic, σ : genv} q elem n al sz,
+(** An uninitialized vector occupies [sz] uninitialized [unsigned char] bytes,
+    matching [SimpleCPP.pure_encodes_vector]'s all-[Rundef] encoding for
+    [Vundef]. *)
+Axiom decode_vector_uninitR : ∀ `{Σ : cpp_logic, σ : genv} q elem n al sz,
   size_of σ (Tvector elem n al) = Some sz ->
-  anyR (Tvector elem n al) q -|-
-  anyR (Tarray Tuchar sz) q ** type_ptrR (Tvector elem n al).
+  (0 < sz)%N ->
+  uninitR (Tvector elem n al) q -|-
+  type_ptrR (Tvector elem n al) **
+  arrayR Tuchar (fun _ : unit => uninitR Tuchar q) (replicate (N.to_nat sz) ()).
 
 (* JH: TODO: Determine what new axioms we should add here. *)
 Axiom raw_byte_of_int_eq : ∀ {σ : genv} sz x rs,
@@ -330,6 +335,59 @@ Section with_Σ.
       iExists (raw_int_byte <$> bs). iFrame "T".
       rewrite rawsR_int_bytes//. iFrame "R".
       iPureIntro. by apply (raw_bytes_of_val_vector elem n al bs _ Hpos Hsz Hbounds).
+  Qed.
+
+  #[local] Lemma arrayR_to_anyR_uchar {A} q (R : A -> Rep) (xs : list A) :
+    (forall x, R x |-- anyR Tuchar q) ->
+    arrayR Tuchar R xs |-- anyR (Tarray Tuchar (N.of_nat (length xs))) q.
+  Proof.
+    intros HR.
+    induction xs as [|x xs IH].
+    - rewrite /= arrayR_nil anyR_array_0 //.
+    - simpl length. rewrite Nat2N.inj_succ arrayR_cons anyR_array_succ.
+      iIntros "($ & Hx & Hxs)".
+      iSplitL "Hx"; first by iApply HR.
+      iStopProof. by f_equiv.
+  Qed.
+
+  (** One-way byte view of [anyR (Tvector elem n al) q].
+      The converse does NOT hold in general because
+      [SimpleCPP.pure_encodes_vector] permits only all-concrete ([Vvec]) or
+      all-[Rundef] ([Vundef]) encodings, not partially initialized byte arrays
+      (such as [[Rval 0; Rundef]]). To reassemble vector ownership from bytes,
+      use [decode_vector_primR] (all concrete bytes) or [decode_vector_uninitR]
+      (all uninitialized bytes). *)
+  Lemma decode_vector_anyR q elem n al sz :
+    size_of σ (Tvector elem n al) = Some sz ->
+    (0 < sz)%N ->
+    anyR (Tvector elem n al) q |--
+    anyR (Tarray Tuchar sz) q ** type_ptrR (Tvector elem n al).
+  Proof.
+    intros Hsz Hpos.
+    rewrite anyR_tptstoR_val // decompose_type_unqual //= qualify_mut.
+    iIntros "[%v Ht]".
+    iDestruct (observe (pureR (has_type_or_undef v (Tvector elem n al))) with "Ht") as "#Hty".
+    rewrite has_type_or_undef_unfold pureR_or.
+    iDestruct "Hty" as "[#Hht | %Hv]".
+    - iAssert (pureR [| has_type_prop v (Tvector elem n al) |]) as %Hhtp.
+      { by rewrite -has_type_has_type_prop. }
+      apply has_type_prop_vector in Hhtp.
+      destruct Hhtp as (bs & -> & Hlen_pos & Hsz_bs & Hbounds).
+      have Hlen_eq : N.of_nat (length bs) = sz by congruence.
+      iAssert (primR (Tvector elem n al) q (Vvec bs)) with "[Ht]" as "Hp".
+      { rewrite primR.unlock initializedR.unlock.
+        iSplit; first done. iFrame "Hht". by rewrite -tptsto_fuzzyR_intro. }
+      rewrite (decode_vector_primR q elem n al bs Hlen_pos Hsz_bs Hbounds).
+      iDestruct "Hp" as "[#T Hbytes]". iFrame "T".
+      rewrite -Hlen_eq.
+      iApply (arrayR_to_anyR_uchar with "Hbytes").
+      intros b. exact: primR_anyR.
+    - subst v.
+      rewrite -uninitR_tptstoR (decode_vector_uninitR q elem n al sz Hsz Hpos).
+      iDestruct "Ht" as "[#T Hbytes]". iFrame "T".
+      iDestruct (arrayR_to_anyR_uchar q (fun _ : unit => uninitR Tuchar q)
+        (replicate (N.to_nat sz) ()) (fun _ => uninitR_anyR Tuchar q) with "Hbytes") as "Harr".
+      iEval (rewrite length_replicate N2Nat.id) in "Harr". iExact "Harr".
   Qed.
 
 End with_Σ.
