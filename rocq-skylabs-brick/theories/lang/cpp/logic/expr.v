@@ -1722,12 +1722,29 @@ Module Type Expr.
       | Tbool => Some $ Vbool false
       | Tnum _ _ => Some $ Vint 0
       | Tfloat_ f => Some $ Vfloat f (float_value.zero f)
+      | Tvector ety n _ =>
+        if bool_decide (0 < n)%N then
+          (fun esz => Vvec (replicate (N.to_nat (n * esz)) 0%N)) <$> vector_elem_bytes ety
+        else None
       | _ => None
       end.
 
     Lemma zero_init_val_is_scalar ty v : zero_init_val ty = Some v -> is_scalar_type ty = true.
     Proof.
       rewrite /zero_init_val/is_scalar_type/representation_type /=. destruct (drop_qualifiers ty) eqn:Hdrop => //; eauto.
+    Qed.
+
+    #[local] Lemma has_vector_zero_type ety n al esz :
+      (0 < n)%N ->
+      vector_elem_bytes ety = Some esz ->
+      has_type_prop (Vvec (replicate (N.to_nat (n * esz)) 0%N)) (Tvector ety n al).
+    Proof.
+      intros Hn Hesz.
+      destruct (vector_elem_bytes_size_of resolve ety esz Hesz) as [Hsz Hpos].
+      apply has_vector_type.
+      - rewrite length_replicate. nia.
+      - rewrite /= Hsz /= length_replicate N2Nat.id //.
+      - apply Forall_replicate. lia.
     Qed.
 
     Lemma well_typed_zero_init_val (MOD : tu ⊧ resolve) : forall ty v,
@@ -1746,15 +1763,21 @@ Module Type Expr.
         destruct (tu.(types) !! gn) eqn:Hglobal => /= //; rewrite Hglobal /= //.
         destruct g => /=//.
         intros. do 3 eexists; split; eauto; split; eauto.
-        case_match; try congruence; inversion H; subst; simpl; split; try tauto.
-        + apply has_nullptr_type.
-        + apply has_int_type. rewrite /bitsize.bound; destruct sz,sgn; compute; intuition congruence.
-        + apply has_type_prop_char_0.
-        + apply has_type_prop_bool; eauto.
-        + apply has_float_type.
-        + eapply has_type_prop_nullptr; eauto.
+        case_match; try congruence.
+        + inversion H; subst; simpl; split; try tauto. apply has_nullptr_type.
+        + inversion H; subst; simpl; split; try tauto. apply has_int_type. rewrite /bitsize.bound; destruct sz,sgn; compute; intuition congruence.
+        + inversion H; subst; simpl; split; try tauto. apply has_type_prop_char_0.
+        + inversion H; subst; simpl; split; try tauto. apply has_type_prop_bool; eauto.
+        + inversion H; subst; simpl; split; try tauto. apply has_float_type.
+        + case_bool_decide; last congruence.
+          destruct (vector_elem_bytes t0) as [esz|] eqn:Hesz; [|discriminate].
+          injection H as <-. split; [done | exact: has_vector_zero_type].
+        + inversion H; subst; simpl; split; try tauto. eapply has_type_prop_nullptr; eauto.
       - apply has_type_prop_bool. eauto.
       - apply has_float_type.
+      - revert H1. case_bool_decide; last discriminate.
+        destruct (vector_elem_bytes t) as [esz|] eqn:Hesz; [|discriminate].
+        intros [= <-]. exact: has_vector_zero_type.
       - eapply has_type_prop_nullptr; eauto.
     Qed.
 
@@ -1768,12 +1791,17 @@ Module Type Expr.
       |-- wp_operand (Eimplicit_init ty) Q.
 
     (** Implicit value-initialization of a vector type produces the all-zero
-        vector value. *)
-    Axiom wp_operand_implicit_init_vector : forall ety n al sz Q,
-          size_of (Tvector ety n al) = Some sz ->
-          (0 < sz)%N ->
-          Q (Vvec (replicate (N.to_nat sz) 0%N)) FreeTemps.id
+        vector value, derived from [wp_operand_implicit_init] via [zero_init_val]. *)
+    Lemma wp_operand_implicit_init_vector : forall ety n al esz Q,
+          vector_elem_bytes ety = Some esz ->
+          (0 < n)%N ->
+          Q (Vvec (replicate (N.to_nat (n * esz)) 0%N)) FreeTemps.id
       |-- wp_operand (Eimplicit_init (Tvector ety n al)) Q.
+    Proof.
+      intros ety n al esz Q Hesz Hn.
+      apply wp_operand_implicit_init.
+      rewrite /zero_init_val /representation_type /= bool_decide_true // Hesz //.
+    Qed.
 
     Definition marg_types (t : functype) : option (list type * function_arity) :=
       match t with
@@ -1997,12 +2025,17 @@ Module Type Expr.
       |-- wp_operand (Einitlist nil None t) Q.
 
     (** Empty brace initialization [V{}] of a vector type produces the all-zero
-        vector value. *)
-    Axiom wp_operand_initlist_vector : forall ety n al sz Q,
-          size_of (Tvector ety n al) = Some sz ->
-          (0 < sz)%N ->
-          Q (Vvec (replicate (N.to_nat sz) 0%N)) FreeTemps.id
+        vector value, derived from [wp_operand_initlist_default] via [get_default]. *)
+    Lemma wp_operand_initlist_vector : forall ety n al esz Q,
+          vector_elem_bytes ety = Some esz ->
+          (0 < n)%N ->
+          Q (Vvec (replicate (N.to_nat (n * esz)) 0%N)) FreeTemps.id
       |-- wp_operand (Einitlist nil None (Tvector ety n al)) Q.
+    Proof.
+      intros ety n al esz Q Hesz Hn.
+      pose proof (wp_operand_initlist_default (Tvector ety n al) Q) as H.
+      rewrite /= bool_decide_true // Hesz // in H.
+    Qed.
 
     Axiom wp_operand_initlist_prim : forall t e Q,
           (if prim_initializable t

@@ -2676,19 +2676,6 @@ Module VALID_PTR : VALID_PTR_AXIOMS PTRS_IMPL VALUES_DEFS_IMPL L L.
       iFrame "Vi". rewrite -offset_ptr_dot o_dot_sub. iExact "Vend".
     Qed.
 
-    Lemma type_ptr_vector_elem_end : forall p (n al : N) ty,
-      type_ptr (Tvector ty n al) p ⊢ valid_ptr (p ,, _sub ty n).
-    Proof.
-      intros p n al ty. iIntros "T".
-      iDestruct (type_ptr_size with "T") as %(total & Htotal).
-      have [esz [Hes Htotal']] : exists esz, size_of σ ty = Some esz /\ total = (n * esz)%N.
-      { simpl in Htotal. destruct (size_of σ ty) as [esz|] eqn:Hes; try discriminate.
-        simpl in Htotal. injection Htotal as <-. by exists esz. }
-      subst total.
-      iApply (type_ptr_subscript_valid (Tvector ty n al) p (n * esz)%N ty esz
-        (Z.of_N n) pred.Relaxed Htotal Hes ltac:(rewrite N2Z.inj_mul; nia)
-        ltac:(discriminate) with "T").
-    Qed.
 
     Lemma o_base_directly_derives : forall p base derived,
       strict_valid_ptr (p ,, o_base σ derived base) |--

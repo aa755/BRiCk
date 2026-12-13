@@ -34,7 +34,7 @@ Section tests.
     Q (Vvec (replicate 32 0%N)) FreeTemps.id
     |-- wp_operand tu ρ (Einitlist nil None Vu64x4) Q.
   Proof.
-    apply (wp_operand_initlist_vector _ _ Tulong 4 32 32); [reflexivity | lia].
+    apply (wp_operand_initlist_vector _ _ Tulong 4 32 8); [reflexivity | lia].
   Qed.
 
   Example vector_implicit_init_operand (tu : translation_unit) (ρ : region)
@@ -42,7 +42,7 @@ Section tests.
     Q (Vvec (replicate 32 0%N)) FreeTemps.id
     |-- wp_operand tu ρ (Eimplicit_init Vu64x4) Q.
   Proof.
-    apply (wp_operand_implicit_init_vector _ _ Tulong 4 32 32); [reflexivity | lia].
+    apply (wp_operand_implicit_init_vector _ _ Tulong 4 32 8); [reflexivity | lia].
   Qed.
 
   Example vector_u64x4_elem_view q (elems : list Z) :

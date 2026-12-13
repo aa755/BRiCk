@@ -661,7 +661,7 @@ Section vector_elements.
             ltac:(lia) Hval Heal Hdiv with "T") as "Te".
           rewrite nat_N_Z. iApply (type_ptr_valid with "Te").
         - have -> : Z.of_nat idx = Z.of_N n by lia.
-          exact: type_ptr_vector_elem_end p n al ty. }
+          exact: (type_ptr_vector_elem_end p n al val_al eal ty ltac:(lia) Hval Heal Hdiv). }
       have Hvb : type_ptr (Tvector ty n al) p |-- valid_ptr (p .[ Tbyte ! Z.of_nat (idx * esz) ]).
       { destruct (decide (idx = 0)%nat) as [->|Hnz].
         - iIntros "T".
