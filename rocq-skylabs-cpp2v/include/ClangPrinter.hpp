@@ -160,6 +160,10 @@ public:
         }
     };
 
+    // The immediate RHS of a GNU vector shift/shift-assign expression, where
+    // Clang Sema synthesizes an implicit ExtVectorType [CK_VectorSplat].
+    const clang::Expr *gnuVectorShiftRhs{nullptr};
+
     clang::CurrentSourceLocExprScope &sourceLocExprScope() {
         return sourceLocExprScope_;
     }
